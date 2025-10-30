@@ -1,0 +1,57 @@
+---
+description: Python backend conventions & workflow
+globs:
+  - "**/*.py"
+  - "routes/**/*"
+  - "services/**/*"
+  - "storage/**/*"
+  - "models/**/*"
+alwaysApply: true
+---
+# Cursor Project Rules — Python Backend
+
+## Context Sources (always read these first)
+- For ANY task, load and treat these as authoritative context:
+  - @CLAUDE.md
+  - @*.txt  (all .txt files at the project root or referenced in tasks)
+
+## Getting Started With a Feature (before writing code)
+1. Read the feature requirements from the phase plan in @CLAUDE.md.
+2. Identify affected files (routes, services, storage, models).
+3. Review existing code structure to maintain consistency.
+
+## Implementation steps (follow in order)
+1. Update data models
+2. Add storage methods
+3. Implement service logic
+4. Create route handlers
+5. Add tests
+
+## Python backend development best practices
+- Adhere to Pythonic implementation guidelines.
+- Always use type hints (e.g., `user_id: str`).
+- Use **Pydantic** models for all API contracts.
+- Handle errors at the appropriate layer(s); return clear messages.
+- Use `async` for I/O where it helps latency/throughput.
+
+## Logging
+- Levels: `ERROR`, `INFO`, `WARNING`, `DEBUG`.
+- During feature development, add temporary debug logs/prints to trace execution and state. Examples:
+  - Entry points of important functions
+  - Before/after validation
+  - Before/after storage calls
+  - On business-logic branches
+  - Right before raising exceptions
+- Remove dev logs once the feature is verified.
+
+## Edge cases to cover
+- Input validation edge cases
+- Resource existence/non-existence
+- Python collection operation quirks
+- Business-logic edge cases
+- Concurrent access (only if applicable)
+
+## Other rules
+- Input Validation: Validate/sanitize at request boundaries. Fail fast on bad data with HTTP 400 + clear message; do not proceed with processing.
+- RESTful Route Naming: Use nouns (plural for collections) in paths; let HTTP verbs indicate actions.  
+  Examples: `GET /items`, `POST /items`, `GET /items/{id}`, `PUT/PATCH /items/{id}`, `DELETE /items/{id}`.

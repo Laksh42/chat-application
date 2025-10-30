@@ -1,0 +1,460 @@
+1. PROJECT OVERVIEW
+Brief Description
+Build a lightweight REST API backend for a one-on-one messaging application. Users can register, send direct messages to each other, and retrieve their conversations. The system maintains message chronology and provides a simple interface for message exchange without authentication, encryption, or persistent storage.
+Technical Stack
+* Backend Framework: FastAPI (Python 3.9+)
+* Data Storage: In-memory (Python dictionaries and lists)
+* Validation: Pydantic models with type hints
+* Documentation: Auto-generated OpenAPI/Swagger docs
+Expected Deliverables
+1. Working REST API with 5-6 core endpoints
+2. Complete request/response validation
+3. Proper error handling with descriptive messages
+4. Manual testing demonstration with sample data
+5. Auto-generated API documentation (FastAPI built-in)
+Time Allocation
+* Implementation: 60 minutes
+* Testing & Polish: 30 minutes
+* Total: 90 minutes
+
+2. CORE REQUIREMENTS
+Main Functionality
+The application must support:
+* User registration with unique usernames
+* Sending text messages between registered users
+* Retrieving all messages for a specific user (inbox view)
+* Retrieving conversation history between two users
+* Listing all registered users
+* Basic message metadata (timestamps, read status)
+Key Business Rules
+1. Usernames must be unique across the system
+2. Messages can only be sent between existing users (sender and receiver must be registered)
+3. Messages are immutable once created (no editing allowed)
+4. Timestamps are auto-generated on message creation (server-side)
+5. Messages are ordered chronologically (newest first for user inbox, oldest first for conversations)
+6. Self-messaging is allowed (users can send messages to themselves)
+7. All data is ephemeral (lost on server restart)
+Data Validation Requirements
+Username Validation
+* Length: 3-20 characters
+* Format: Alphanumeric characters and underscores only ([a-zA-Z0-9_])
+* Uniqueness: Must be unique across all users
+* Required: Cannot be empty or null
+Message Content Validation
+* Length: 1-1000 characters (after trimming whitespace)
+* Required: Cannot be empty, null, or whitespace-only
+* Format: Plain text (no special processing required)
+User ID Validation
+* Format: Valid UUID string
+* Existence: Must reference existing users in the system
+* Required: Cannot be null for sender/receiver
+Error Handling Expectations
+HTTP Status Codes to Use
+* 200 OK: Successful GET requests
+* 201 Created: Successful POST requests (user/message creation)
+* 400 Bad Request: Validation errors, malformed input
+* 404 Not Found: Resource doesn't exist (user, message)
+* 409 Conflict: Username already exists
+* 500 Internal Server Error: Unexpected server errors
+Error Response Format
+All errors should return a consistent JSON structure:
+{
+  "detail": "Clear, descriptive error message"
+}
+
+3. ENTITIES & DATA MODELS
+Entity 1: User
+Purpose: Represents a registered user in the messaging system.
+Fields:
+{
+    "id": str,              # UUID4, auto-generated, primary identifier
+    "username": str,        # Unique, 3-20 chars, alphanumeric + underscore
+    "created_at": datetime  # ISO 8601 format, auto-generated on creation
+}
+Validation Rules:
+* id: Auto-generated UUID4, immutable
+* username: Required, unique, matches pattern ^[a-zA-Z0-9_]{3,20}$
+* created_at: Auto-generated using datetime.utcnow()
+Example:
+{
+  "id": "550e8400-e29b-41d4-a716-446655440000",
+  "username": "alice_2024",
+  "created_at": "2025-10-30T14:23:45.123456"
+}
+
+Entity 2: Message
+Purpose: Represents a text message sent from one user to another.
+Fields:
+{
+    "id": str,              # UUID4, auto-generated, primary identifier
+    "sender_id": str,       # UUID of sending user, foreign key to User
+    "receiver_id": str,     # UUID of receiving user, foreign key to User
+    "content": str,         # Message text, 1-1000 chars
+    "timestamp": datetime,  # ISO 8601 format, auto-generated on creation
+    "is_read": bool         # Read status, defaults to False
+}
+Validation Rules:
+* id: Auto-generated UUID4, immutable
+* sender_id: Required, must be valid UUID, must exist in users storage
+* receiver_id: Required, must be valid UUID, must exist in users storage
+* content: Required, 1-1000 characters after strip(), non-empty
+* timestamp: Auto-generated using datetime.utcnow()
+* is_read: Defaults to False, can be updated via API
+Example:
+{
+  "id": "123e4567-e89b-12d3-a456-426614174000",
+  "sender_id": "550e8400-e29b-41d4-a716-446655440000",
+  "receiver_id": "6fa459ea-ee8a-3ca4-894e-db77e160355e",
+  "content": "Hey, how are you doing?",
+  "timestamp": "2025-10-30T14:25:10.789123",
+  "is_read": false
+}
+
+Entity Relationships
+User (1) ─────< sends >───── (N) Message
+User (1) ─────< receives >── (N) Message
+Relationship Rules:
+* One User can send many Messages (1:N)
+* One User can receive many Messages (1:N)
+* A Message always has exactly one sender and one receiver
+* A Conversation is derived by filtering messages where (sender_id, receiver_id) matches a user pair (not a separate entity)
+
+4. API ENDPOINTS SPECIFICATION
+Endpoint 1: Create User
+Method & Path: POST /users
+Purpose: Register a new user with a unique username.
+Request Body:
+{
+  "username": "alice_2024"
+}
+Request Schema (Pydantic):
+class UserCreate(BaseModel):
+    username: str = Field(..., min_length=3, max_length=20, pattern="^[a-zA-Z0-9_]+$")
+Response Body (201 Created):
+{
+  "id": "550e8400-e29b-41d4-a716-446655440000",
+  "username": "alice_2024",
+  "created_at": "2025-10-30T14:23:45.123456"
+}
+Success Status Code: 201 Created
+Error Scenarios:
+Status Code	Reason	Example
+400 Bad Request	Username too short/long	"Username must be 3-20 characters"
+400 Bad Request	Username invalid format	"Username can only contain letters, numbers, and underscores"
+409 Conflict	Username already exists	"Username 'alice_2024' is already taken"
+Example Request:
+curl -X POST http://localhost:8000/users \
+  -H "Content-Type: application/json" \
+  -d '{"username": "alice_2024"}'
+Example Response:
+{
+  "id": "550e8400-e29b-41d4-a716-446655440000",
+  "username": "alice_2024",
+  "created_at": "2025-10-30T14:23:45.123456"
+}
+
+Endpoint 2: List All Users
+Method & Path: GET /users
+Purpose: Retrieve a list of all registered users.
+Request Body: None (GET request)
+Query Parameters: None
+Response Body (200 OK):
+{
+  "users": [
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440000",
+      "username": "alice_2024",
+      "created_at": "2025-10-30T14:23:45.123456"
+    },
+    {
+      "id": "6fa459ea-ee8a-3ca4-894e-db77e160355e",
+      "username": "bob_smith",
+      "created_at": "2025-10-30T14:24:12.987654"
+    }
+  ],
+  "count": 2
+}
+Success Status Code: 200 OK
+Error Scenarios: None (empty list if no users)
+Example Request:
+curl -X GET http://localhost:8000/users
+Example Response:
+{
+  "users": [
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440000",
+      "username": "alice_2024",
+      "created_at": "2025-10-30T14:23:45.123456"
+    }
+  ],
+  "count": 1
+}
+
+Endpoint 3: Send Message
+Method & Path: POST /messages
+Purpose: Send a text message from one user to another.
+Request Body:
+{
+  "sender_id": "550e8400-e29b-41d4-a716-446655440000",
+  "receiver_id": "6fa459ea-ee8a-3ca4-894e-db77e160355e",
+  "content": "Hey, how are you doing?"
+}
+Request Schema (Pydantic):
+class MessageCreate(BaseModel):
+    sender_id: str
+    receiver_id: str
+    content: str = Field(..., min_length=1, max_length=1000)
+Response Body (201 Created):
+{
+  "id": "123e4567-e89b-12d3-a456-426614174000",
+  "sender_id": "550e8400-e29b-41d4-a716-446655440000",
+  "receiver_id": "6fa459ea-ee8a-3ca4-894e-db77e160355e",
+  "content": "Hey, how are you doing?",
+  "timestamp": "2025-10-30T14:25:10.789123",
+  "is_read": false
+}
+Success Status Code: 201 Created
+Error Scenarios:
+Status Code	Reason	Example
+400 Bad Request	Content empty/whitespace	"Message content cannot be empty"
+400 Bad Request	Content too long	"Message content cannot exceed 1000 characters"
+400 Bad Request	Invalid UUID format	"Invalid user ID format"
+404 Not Found	Sender doesn't exist	"Sender user not found"
+404 Not Found	Receiver doesn't exist	"Receiver user not found"
+Example Request:
+curl -X POST http://localhost:8000/messages \
+  -H "Content-Type: application/json" \
+  -d '{
+    "sender_id": "550e8400-e29b-41d4-a716-446655440000",
+    "receiver_id": "6fa459ea-ee8a-3ca4-894e-db77e160355e",
+    "content": "Hey, how are you doing?"
+  }'
+Example Response:
+{
+  "id": "123e4567-e89b-12d3-a456-426614174000",
+  "sender_id": "550e8400-e29b-41d4-a716-446655440000",
+  "receiver_id": "6fa459ea-ee8a-3ca4-894e-db77e160355e",
+  "content": "Hey, how are you doing?",
+  "timestamp": "2025-10-30T14:25:10.789123",
+  "is_read": false
+}
+
+Endpoint 4: Get Messages for User
+Method & Path: GET /messages/{user_id}
+Purpose: Retrieve all messages for a specific user (both sent and received), ordered by timestamp (newest first).
+Path Parameters:
+* user_id (string, required): UUID of the user
+Query Parameters (OPTIONAL - Nice to Have):
+* limit (integer, optional): Maximum number of messages to return (default: no limit)
+* offset (integer, optional): Number of messages to skip (default: 0)
+Request Body: None (GET request)
+Response Body (200 OK):
+{
+  "messages": [
+    {
+      "id": "789e4567-e89b-12d3-a456-426614174999",
+      "sender_id": "6fa459ea-ee8a-3ca4-894e-db77e160355e",
+      "receiver_id": "550e8400-e29b-41d4-a716-446655440000",
+      "content": "I'm doing great, thanks!",
+      "timestamp": "2025-10-30T14:26:00.123456",
+      "is_read": false
+    },
+    {
+      "id": "123e4567-e89b-12d3-a456-426614174000",
+      "sender_id": "550e8400-e29b-41d4-a716-446655440000",
+      "receiver_id": "6fa459ea-ee8a-3ca4-894e-db77e160355e",
+      "content": "Hey, how are you doing?",
+      "timestamp": "2025-10-30T14:25:10.789123",
+      "is_read": true
+    }
+  ],
+  "count": 2
+}
+Success Status Code: 200 OK
+Error Scenarios:
+Status Code	Reason	Example
+400 Bad Request	Invalid UUID format	"Invalid user ID format"
+404 Not Found	User doesn't exist	"User not found"
+Example Request:
+curl -X GET http://localhost:8000/messages/550e8400-e29b-41d4-a716-446655440000
+Example Response:
+{
+  "messages": [
+    {
+      "id": "789e4567-e89b-12d3-a456-426614174999",
+      "sender_id": "6fa459ea-ee8a-3ca4-894e-db77e160355e",
+      "receiver_id": "550e8400-e29b-41d4-a716-446655440000",
+      "content": "I'm doing great, thanks!",
+      "timestamp": "2025-10-30T14:26:00.123456",
+      "is_read": false
+    }
+  ],
+  "count": 1
+}
+
+Endpoint 5: Get Conversation Between Two Users
+Method & Path: GET /conversations/{user_id_1}/{user_id_2}
+Purpose: Retrieve all messages exchanged between two specific users, ordered by timestamp (oldest first for chronological chat display).
+Path Parameters:
+* user_id_1 (string, required): UUID of first user
+* user_id_2 (string, required): UUID of second user
+Query Parameters (OPTIONAL - Nice to Have):
+* limit (integer, optional): Maximum number of messages to return
+* offset (integer, optional): Number of messages to skip
+Request Body: None (GET request)
+Response Body (200 OK):
+{
+  "messages": [
+    {
+      "id": "123e4567-e89b-12d3-a456-426614174000",
+      "sender_id": "550e8400-e29b-41d4-a716-446655440000",
+      "receiver_id": "6fa459ea-ee8a-3ca4-894e-db77e160355e",
+      "content": "Hey, how are you doing?",
+      "timestamp": "2025-10-30T14:25:10.789123",
+      "is_read": true
+    },
+    {
+      "id": "789e4567-e89b-12d3-a456-426614174999",
+      "sender_id": "6fa459ea-ee8a-3ca4-894e-db77e160355e",
+      "receiver_id": "550e8400-e29b-41d4-a716-446655440000",
+      "content": "I'm doing great, thanks!",
+      "timestamp": "2025-10-30T14:26:00.123456",
+      "is_read": false
+    }
+  ],
+  "count": 2,
+  "participants": {
+    "user_1": "550e8400-e29b-41d4-a716-446655440000",
+    "user_2": "6fa459ea-ee8a-3ca4-894e-db77e160355e"
+  }
+}
+Success Status Code: 200 OK
+Error Scenarios:
+Status Code	Reason	Example
+400 Bad Request	Invalid UUID format	"Invalid user ID format"
+404 Not Found	User 1 doesn't exist	"User 1 not found"
+404 Not Found	User 2 doesn't exist	"User 2 not found"
+Example Request:
+curl -X GET http://localhost:8000/conversations/550e8400-e29b-41d4-a716-446655440000/6fa459ea-ee8a-3ca4-894e-db77e160355e
+Example Response:
+{
+  "messages": [
+    {
+      "id": "123e4567-e89b-12d3-a456-426614174000",
+      "sender_id": "550e8400-e29b-41d4-a716-446655440000",
+      "receiver_id": "6fa459ea-ee8a-3ca4-894e-db77e160355e",
+      "content": "Hey, how are you doing?",
+      "timestamp": "2025-10-30T14:25:10.789123",
+      "is_read": true
+    }
+  ],
+  "count": 1,
+  "participants": {
+    "user_1": "550e8400-e29b-41d4-a716-446655440000",
+    "user_2": "6fa459ea-ee8a-3ca4-894e-db77e160355e"
+  }
+}
+
+5. BUSINESS LOGIC REQUIREMENTS
+User Management Logic
+1. Username Uniqueness Check
+    * Before creating a user, check if username already exists
+    * Case-sensitive comparison (e.g., "Alice" and "alice" are different)
+    * Return 409 Conflict if username is taken
+2. User ID Generation
+    * Use Python's uuid.uuid4() to generate unique IDs
+    * Convert to string format for storage and API responses
+    * Ensure IDs are generated server-side (never trust client input)
+Message Management Logic
+1. User Existence Validation
+    * Before creating a message, verify both sender and receiver exist
+    * Check sender_id exists in users storage → 404 if not found
+    * Check receiver_id exists in users storage → 404 if not found
+2. Content Processing
+    * Trim whitespace from content using .strip()
+    * After trimming, ensure content is not empty → 400 if empty
+    * Validate length is between 1-1000 characters
+3. Timestamp Generation
+    * Use datetime.utcnow() for consistent timestamps
+    * Store as datetime object internally
+    * Serialize to ISO 8601 string format in API responses
+4. Message Retrieval for User
+    * Include messages where user is sender OR receiver
+    * Filter: sender_id == user_id OR receiver_id == user_id
+    * Sort by timestamp descending (newest first)
+5. Conversation Retrieval
+    * Include messages where:
+        * (sender_id == user_id_1 AND receiver_id == user_id_2) OR
+        * (sender_id == user_id_2 AND receiver_id == user_id_1)
+    * Sort by timestamp ascending (oldest first for chat display)
+    * Order should match typical messaging app experience
+Sorting Requirements
+Endpoint	Sort Order	Reasoning
+GET /messages/{user_id}	Newest first (DESC)	Inbox view: most recent activity at top
+GET /conversations/{user_id_1}/{user_id_2}	Oldest first (ASC)	Chat view: chronological message flow
+
+6. STORAGE REQUIREMENTS
+In-Memory Data Structures
+Use simple Python data structures for storage:
+# Storage structure (conceptual)
+users: Dict[str, User] = {}      # Key: user_id, Value: User object
+messages: List[Message] = []      # List of all messages (chronological)
+username_index: Dict[str, str] = {}  # Key: username, Value: user_id (for uniqueness check)
+Storage Operations Needed
+1. User Storage
+    * Add user to users dict by ID
+    * Add username to username_index for quick lookup
+    * Retrieve user by ID
+    * Check if username exists
+2. Message Storage
+    * Append message to messages list
+    * Retrieve all messages
+    * Filter messages by user ID
+    * Filter messages by conversation participants
+Thread Safety Considerations
+For MVP: Thread safety is not critical for demonstration purposes.
+If implementing:
+* Use threading.Lock() for write operations
+* Protect user creation and message creation
+* Note: In production, consider thread-safe alternatives (e.g., queue.Queue, database)
+Recommended approach: Document thread safety limitations in comments, but don't implement locking for 60-minute MVP.
+
+
+Key Implementation Points
+1. UUID Generation: Use str(uuid.uuid4()) for IDs
+2. Timestamp Generation: Use datetime.utcnow() and serialize to ISO format
+3. Validation: Let Pydantic handle format validation, add custom business logic validation
+4. Sorting: Use Python's sorted() with key=lambda x: x.timestamp
+5. Filtering: Use list comprehensions for simple in-memory filtering
+
+What NOT to Implement
+* ❌ Authentication/Authorization (no login, no tokens)
+* ❌ Database connections (in-memory only)
+* ❌ Message encryption
+* ❌ WebSocket/real-time updates
+* ❌ Message editing or deletion
+* ❌ File attachments
+* ❌ Group chats
+* ❌ Read receipts (beyond is_read flag)
+* ❌ User profiles (beyond username)
+* ❌ Rate limiting
+
+Testing Checklist
+Before considering the project complete, verify:
+* [ ] Can create multiple users with unique usernames
+* [ ] Cannot create users with duplicate usernames
+* [ ] Cannot create users with invalid usernames
+* [ ] Can send messages between existing users
+* [ ] Cannot send messages to non-existent users
+* [ ] Cannot send empty messages
+* [ ] Can retrieve all messages for a user
+* [ ] Messages for user are sorted newest first
+* [ ] Can retrieve conversation between two users
+* [ ] Conversation messages are sorted oldest first
+* [ ] Can list all users
+* [ ] Self-messaging works (if allowed)
+* [ ] Error responses have consistent format
+* [ ] Swagger documentation is accurate
+
+
+This document provides a complete specification for building the chat messaging service. Follow the feature-wise development plan sequentially to ensure steady progress toward a working demo within the 90-minute timeframe.
